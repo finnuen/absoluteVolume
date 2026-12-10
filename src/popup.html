@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>absoluteVolume</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <h1>absoluteVolume</h1>
+      <button id="reset-all" class="ghost" type="button" title="Every slider back to 100%">Reset all</button>
+    </header>
+
+    <section class="master">
+      <div class="row">
+        <span class="label">Master</span>
+        <output id="master-value" class="value strong" for="master">100%</output>
+      </div>
+      <div class="slider-row">
+        <button id="mute" class="mute" type="button" aria-pressed="false" aria-label="Mute" title="Mute">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="speaker" d="M4 9.4h3.1L12 5.2v13.6L7.1 14.6H4z" />
+            <path class="wave" d="M15.4 9.1a4.2 4.2 0 0 1 0 5.8" />
+            <path class="wave" d="M18 6.7a7.5 7.5 0 0 1 0 10.6" />
+            <path class="cross" d="M15.6 9.6l4.8 4.8M20.4 9.6l-4.8 4.8" />
+          </svg>
+        </button>
+        <input id="master" type="range" min="0" max="100" step="1" value="100" aria-label="Master volume" />
+      </div>
+    </section>
+
+    <section class="sites">
+      <div class="row head-row">
+        <span class="label">Sites</span>
+        <span id="count" class="hint"></span>
+      </div>
+      <ul id="list" class="list"></ul>
+      <p id="empty" class="empty">Nothing is playing. A site shows up here as soon as it makes a sound.</p>
+    </section>
+
+    <footer>One level per main domain: www, m and music share it.</footer>
+
+    <script src="domain.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
