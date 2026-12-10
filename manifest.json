@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "absoluteVolume",
-  "version": "1.0",
+  "version": "1.4",
   "description": "One master volume for the whole browser, plus a slider for every site that is playing.",
   "minimum_chrome_version": "119",
   "permissions": ["storage", "favicon"],

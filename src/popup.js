@@ -21,7 +21,7 @@
     count: document.getElementById('count'),
   };
 
-  const state = { master: 1, muteBefore: 1, sites: Object.create(null) };
+  const state = { master: 1, muteBefore: 1, sites: Object.create(null), ranges: Object.create(null) };
   const rows = new Map();
 
   let activeDomain = '';
@@ -55,6 +55,7 @@
     if (dirty.has('master')) patch.master = state.master;
     if (dirty.has('muteBefore')) patch.muteBefore = state.muteBefore;
     if (dirty.has('sites')) patch.sites = { ...state.sites };
+    if (dirty.has('ranges')) patch.ranges = { ...state.ranges };
     dirty.clear();
 
     chrome.storage.local.set(patch).catch(() => {});
@@ -97,11 +98,13 @@
     state.master = 1;
     state.muteBefore = 1;
     state.sites = Object.create(null);
+    state.ranges = Object.create(null);
     paintMaster();
     for (const [domain, row] of rows) paintRow(row, domain, true);
     save('master');
     save('muteBefore');
     save('sites');
+    save('ranges');
     flush();
   });
 
@@ -119,17 +122,71 @@
     save('sites');
   }
 
+  /** A level as the row shows it: up to two decimals, trailing zeros dropped. */
+  function formatPercent(level) {
+    const value = Math.round(clamp01(level) * 10000) / 100;
+    return String(value) + '%';
+  }
+
+  /** The scales a site's slider can use, as the highest percent it reaches. */
+  const RANGES = [100, 20, 10, 5, 1];
+
+  /**
+   * Every scale is 100 steps, so one arrow-key press or one pixel of drag means
+   * the same fraction of the range whatever scale is chosen: 1%, 0.2%, 0.1%,
+   * 0.05% and 0.01% respectively.
+   */
+  function stepFor(max) {
+    return max === 100 ? 1 : max / 100;
+  }
+
+  function rangeOf(domain) {
+    const value = state.ranges[domain];
+    return RANGES.indexOf(value) > 0 ? value : 100;
+  }
+
+  /**
+   * The narrow ranges exist for a site loud enough that whole percent is too
+   * coarse: 0-20, 0-10 or 0-5 percent in 0.1% steps. A level above the new
+   * maximum is brought down to it, which is the direction anyone narrowing the
+   * range is heading.
+   */
+  function setRange(domain, max) {
+    if (max >= 100) delete state.ranges[domain];
+    else state.ranges[domain] = max;
+    if (siteValue(domain) > max / 100) setSite(domain, max / 100);
+    save('ranges');
+    save('sites');
+  }
+
   function paintRow(row, domain, force) {
     const level = siteValue(domain);
-    const value = percent(level);
+    const max = rangeOf(domain);
+
+    if (row.max !== max) {
+      row.max = max;
+      row.input.min = '0';
+      row.input.max = String(max);
+      row.input.step = String(stepFor(max));
+      row.input.setAttribute('aria-label', domain + ' volume, 0 to ' + max + ' percent');
+      for (const option of row.options) {
+        option.el.setAttribute('aria-pressed', option.max === max ? 'true' : 'false');
+        option.el.title = 'Range 0-' + option.max + '%, in ' + stepFor(option.max) + '% steps';
+      }
+      force = true;
+    }
+
+    const shown = Math.round(clamp01(level) * 10000) / 100;
 
     if (force || (document.activeElement !== row.input && dragging !== domain)) {
-      row.input.value = String(value);
+      row.input.value = max === 100 ? String(Math.round(shown)) : String(shown);
     }
-    row.input.style.setProperty('--p', value + '%');
-    row.value.textContent = value + '%';
-    row.value.classList.toggle('idle', value >= 100);
-    row.value.title = value >= 100 ? domain + ' is at 100%' : 'Reset ' + domain + ' to 100%';
+    row.input.style.setProperty('--p', Math.min(100, (shown / max) * 100) + '%');
+
+    row.value.textContent = formatPercent(level);
+    const full = level >= 0.999 && max === 100;
+    row.value.classList.toggle('idle', full);
+    row.value.title = full ? domain + ' is at 100%' : 'Reset ' + domain + ' to 100%';
   }
 
   function badgeFor(item) {
@@ -189,10 +246,30 @@
     input.step = '1';
     input.setAttribute('aria-label', item.domain + ' volume');
 
-    head.append(icon, name, badge, value);
-    li.append(head, input);
+    const ranges = document.createElement('div');
+    ranges.className = 'ranges';
+    ranges.setAttribute('role', 'group');
+    ranges.setAttribute('aria-label', 'Slider range for ' + item.domain);
 
-    const row = { el: li, input, value, badge, domain: item.domain };
+    const options = RANGES.map((max) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.max = String(max);
+      button.textContent = max + '%';
+      button.setAttribute('aria-pressed', 'false');
+      button.addEventListener('click', () => {
+        setRange(item.domain, max);
+        paintRow(row, item.domain, true);
+        flush();
+      });
+      ranges.appendChild(button);
+      return { el: button, max };
+    });
+
+    head.append(icon, name, badge, value);
+    li.append(head, input, ranges);
+
+    const row = { el: li, input, value, badge, options, max: null, domain: item.domain };
     rows.set(item.domain, row);
 
     input.addEventListener('input', () => {
@@ -209,8 +286,11 @@
     });
 
     value.addEventListener('click', () => {
-      if (siteValue(item.domain) >= 0.999) return;
+      if (siteValue(item.domain) >= 0.999 && rangeOf(item.domain) === 100) return;
+      // Back to 100% cannot be shown on a narrower track, so the range goes too.
+      delete state.ranges[item.domain];
       setSite(item.domain, 1);
+      save('ranges');
       paintRow(row, item.domain, true);
       flush();
     });
@@ -320,6 +400,7 @@
     if (changes.master) state.master = clamp01(changes.master.newValue);
     if (changes.muteBefore) state.muteBefore = clamp01(changes.muteBefore.newValue) || 1;
     if (changes.sites) state.sites = { ...(changes.sites.newValue || {}) };
+    if (changes.ranges) state.ranges = { ...(changes.ranges.newValue || {}) };
     paintMaster();
     for (const [domain, row] of rows) paintRow(row, domain, false);
   });
@@ -331,10 +412,11 @@
   chrome.tabs.onActivated.addListener(scheduleRefresh);
 
   async function init() {
-    const stored = await chrome.storage.local.get({ master: 1, muteBefore: 1, sites: {} });
+    const stored = await chrome.storage.local.get({ master: 1, muteBefore: 1, sites: {}, ranges: {} });
     state.master = clamp01(stored.master);
     state.muteBefore = clamp01(stored.muteBefore) || 1;
     state.sites = { ...(stored.sites || {}) };
+    state.ranges = { ...(stored.ranges || {}) };
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     activeDomain = tab ? domainOfUrl(tab.url) : '';

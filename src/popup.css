@@ -281,7 +281,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 }
 
 .channel {
-  padding: 7px 0 5px;
+  padding: 7px 0 7px;
   border-top: 1px solid var(--line);
 }
 
@@ -361,6 +361,37 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 
 .channel input[type="range"] {
   height: 18px;
+}
+
+.ranges {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin: 1px 0 1px;
+}
+
+.ranges button {
+  padding: 0 5px;
+  font: inherit;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.ranges button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.ranges button[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--accent);
+  border-color: transparent;
 }
 
 .channel input[type="range"]::-webkit-slider-runnable-track {

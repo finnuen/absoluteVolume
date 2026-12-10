@@ -47,10 +47,11 @@ if ($Version) {
 }
 
 if ($newVersion -ne $manifest.version) {
+    $previous = $manifest.version
     $raw = [regex]::Replace($raw, '"version"\s*:\s*"[^"]*"', ('"version": "' + $newVersion + '"'), 1)
     [System.IO.File]::WriteAllText($manifestPath, $raw, (New-Object System.Text.UTF8Encoding($false)))
     $manifest = $raw | ConvertFrom-Json
-    Write-Host "version $($manifest.version) -> $newVersion"
+    Write-Host "version $previous -> $newVersion"
 }
 
 # ---- check the manifest before packaging ------------------------------------

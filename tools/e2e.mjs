@@ -47,8 +47,8 @@ function ok(condition, label, detail) {
   return false;
 }
 
-function near(actual, expected, label) {
-  const good = typeof actual === 'number' && Math.abs(actual - expected) <= 0.011;
+function near(actual, expected, label, tolerance = 0.011) {
+  const good = typeof actual === 'number' && Math.abs(actual - expected) <= tolerance;
   return ok(good, label, 'expected ' + expected + ', got ' + actual);
 }
 
@@ -538,6 +538,139 @@ try {
   ok(drag.moves >= 10, 'the drag produced a stream of updates', JSON.stringify(drag));
   ok(Math.abs(drag.value - 30) <= 2, 'the thumb follows the pointer all the way', String(drag.value));
   near(await nativeVolumeOf(cdp, alpha.sessionId, 'a'), 0.15, 'the page follows a real drag across a refresh (0.5 x 0.3)');
+
+  /* -- the narrow 20 / 10 / 5 percent scales ---------------------------------- */
+  const rowScript = `[...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'av.test')`;
+  const pickRange = async (max) => {
+    await evaluate(cdp, popup.sessionId, `${rowScript}.querySelector('.ranges button[data-max="${max}"]').click()`);
+    await sleep(320);
+  };
+  const readRow = () =>
+    evaluate(
+      cdp,
+      popup.sessionId,
+      `(() => {
+         const row = ${rowScript};
+         const input = row.querySelector('input[type="range"]');
+         return JSON.stringify({
+           max: input.max,
+           step: input.step,
+           value: Number(input.value),
+           shown: row.querySelector('.value').textContent,
+           chosen: [...row.querySelectorAll('.ranges button')]
+             .filter((button) => button.getAttribute('aria-pressed') === 'true')
+             .map((button) => button.dataset.max),
+         });
+       })()`
+    ).then(JSON.parse);
+
+  await pickRange(10);
+  let state = await readRow();
+  ok(state.max === '10' && state.step === '0.1', 'the 10% scale gives a 0-10 track in 0.1 steps', JSON.stringify(state));
+  ok(state.chosen.length === 1 && state.chosen[0] === '10', 'only the 10% scale reads as chosen', JSON.stringify(state.chosen));
+  near(state.value, 10, 'a site above 10% is brought into the 10% track');
+
+  await evaluate(
+    cdp,
+    popup.sessionId,
+    `(() => {
+       const input = ${rowScript}.querySelector('input[type="range"]');
+       input.value = '1.5';
+       input.dispatchEvent(new Event('input', { bubbles: true }));
+       input.dispatchEvent(new Event('change', { bubbles: true }));
+       return true;
+     })()`
+  );
+  await sleep(400);
+
+  state = await readRow();
+  ok(state.shown === '1.5%', 'the row shows one decimal', state.shown);
+  near(await nativeVolumeOf(cdp, alpha.sessionId, 'a'), 0.0075, '1.5% under a 50% master plays at 0.0075', 0.002);
+
+  const saved = JSON.parse(
+    await evaluate(
+      cdp,
+      popup.sessionId,
+      `chrome.storage.local.get({ sites: {}, ranges: {} }).then((all) => JSON.stringify(all))`,
+      true
+    )
+  );
+  ok(Math.abs(saved.sites['av.test'] - 0.015) < 0.0005, 'the stored level keeps the decimal', JSON.stringify(saved.sites));
+  ok(saved.ranges['av.test'] === 10, 'the chosen scale is remembered for that site', JSON.stringify(saved.ranges));
+
+  await pickRange(5);
+  state = await readRow();
+  ok(state.max === '5' && state.step === '0.05', 'the 5% scale is 100 steps of 0.05%', JSON.stringify(state));
+  ok(Math.abs(state.value - 1.5) < 0.001, 'narrowing the track does not move the level', JSON.stringify(state));
+
+  await evaluate(
+    cdp,
+    popup.sessionId,
+    `(() => {
+       const input = ${rowScript}.querySelector('input[type="range"]');
+       input.value = '1.05';
+       input.dispatchEvent(new Event('input', { bubbles: true }));
+       input.dispatchEvent(new Event('change', { bubbles: true }));
+       return true;
+     })()`
+  );
+  await sleep(400);
+
+  state = await readRow();
+  ok(state.shown === '1.05%', 'the row shows two decimals when the step needs them', state.shown);
+  near(await nativeVolumeOf(cdp, alpha.sessionId, 'a'), 0.00525, '1.05% under a 50% master plays at 0.00525', 0.0002);
+
+  await pickRange(1);
+  state = await readRow();
+  ok(state.max === '1' && state.step === '0.01', 'the 1% scale is 100 steps of 0.01%', JSON.stringify(state));
+  near(state.value, 1, 'a level above 1% is brought down to 1%', 0.001);
+
+  await evaluate(
+    cdp,
+    popup.sessionId,
+    `(() => {
+       const input = ${rowScript}.querySelector('input[type="range"]');
+       input.value = '0.35';
+       input.dispatchEvent(new Event('input', { bubbles: true }));
+       input.dispatchEvent(new Event('change', { bubbles: true }));
+       return true;
+     })()`
+  );
+  await sleep(400);
+
+  state = await readRow();
+  ok(state.shown === '0.35%', 'the 1% scale reports hundredths', state.shown);
+  near(await nativeVolumeOf(cdp, alpha.sessionId, 'a'), 0.00175, '0.35% under a 50% master plays at 0.00175', 0.00002);
+
+  await pickRange(20);
+  state = await readRow();
+  ok(state.max === '20' && state.step === '0.2', 'the 20% scale is 100 steps of 0.2%', JSON.stringify(state));
+
+  await evaluate(
+    cdp,
+    popup.sessionId,
+    `(() => {
+       const input = ${rowScript}.querySelector('input[type="range"]');
+       input.value = '12.4';
+       input.dispatchEvent(new Event('input', { bubbles: true }));
+       input.dispatchEvent(new Event('change', { bubbles: true }));
+       return true;
+     })()`
+  );
+  await sleep(400);
+
+  state = await readRow();
+  ok(state.shown === '12.4%', 'the 20% scale reports the level it reached', state.shown);
+  near(await nativeVolumeOf(cdp, alpha.sessionId, 'a'), 0.062, '12.4% under a 50% master plays at 0.062', 0.0002);
+
+  await pickRange(100);
+  state = await readRow();
+  ok(state.max === '100' && state.step === '1' && state.shown === '12.4%', 'back on 0-100 the level and its decimal survive', JSON.stringify(state));
+
+  const cleared = JSON.parse(
+    await evaluate(cdp, popup.sessionId, `chrome.storage.local.get({ ranges: {} }).then((all) => JSON.stringify(all))`, true)
+  );
+  ok(cleared.ranges['av.test'] === undefined, 'choosing 100% clears the stored scale', JSON.stringify(cleared.ranges));
 
   await evaluate(cdp, popup.sessionId, `document.getElementById('mute').click()`);
   await sleep(400);

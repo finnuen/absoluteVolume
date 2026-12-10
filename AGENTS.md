@@ -40,11 +40,17 @@ patch — so a patch that only fools itself fails there.
 Storage shape, shared by `bridge.js` and `popup.js`:
 
 ```js
-{ master: 1, muteBefore: 1, sites: { 'youtube.com': 0.8 } }   // all levels 0..1
+{ master: 1, muteBefore: 1, sites: { 'youtube.com': 0.8 }, ranges: { 'youtube.com': 10 } }
 ```
 
 A site's level is deleted rather than stored when it is 1. Effective level is
 `master * sites[domain] ?? 1`.
+
+`ranges` holds the scale a site's slider uses, as its highest percent: 20, 10, 5
+or 1. Every scale is 100 steps, so the step is the maximum divided by 100 — 1,
+0.2, 0.1, 0.05 or 0.01 percent. 100 is the default and is never stored. The key
+is popup-only — the content script never reads it — and a site with a stored
+range always holds a level at or below that range.
 
 ## What must keep working
 
@@ -73,6 +79,11 @@ A site's level is deleted rather than stored when it is 1. Effective level is
   the node is already in place. `refresh()` returns early while `dragging` is
   set and only moves the rows that are out of order. `tools\e2e.mjs` drags a
   slider with real mouse events across a refresh tick and fails if it is dropped.
+- **The chosen range keeps its invariant.** A site with a stored range holds a
+  level at or below that range: `setRange()` clamps on the way in, and resetting
+  a row to 100% clears the range. A stored range left on a louder level pins the
+  thumb at the end of the track while the row shows a value the track cannot
+  reach.
 
 ## Recipes
 
