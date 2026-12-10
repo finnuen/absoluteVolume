@@ -94,8 +94,14 @@ function startServer() {
       response.end(wav);
       return;
     }
+    // The top page embeds a player from another site, the way streaming sites do.
+    const host = String(request.headers.host || '').split(':')[0];
+    const body =
+      host === '127.0.0.1'
+        ? PAGE.replace('</body>', `  <iframe id="embedded" src="http://a.av.test:${server.address().port}/"></iframe>\n</body>`)
+        : PAGE;
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    response.end(PAGE);
+    response.end(body);
   });
   return new Promise((done) => {
     server.listen(0, '127.0.0.1', () => done({ server, port: server.address().port }));
@@ -363,6 +369,24 @@ try {
 
   await setStorage({ master: 0.5, sites: { '127.0.0.1': 0.5 } });
   near((await nativeVolume(cdp, page.sessionId)).a, 0.25, 'a site level multiplies with the master');
+
+  /* -- a player in a cross-origin iframe follows the page, not its own host -- */
+  const embedded = await waitFor(async () => {
+    const { targetInfos } = await cdp.send('Target.getTargets');
+    const info = targetInfos.find((each) => each.url.includes('a.av.test'));
+    if (!info) return null;
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: info.targetId, flatten: true });
+    await cdp.send('Runtime.enable', {}, sessionId);
+    await cdp.send('Page.enable', {}, sessionId);
+    return sessionId;
+  }, 'the embedded player frame');
+
+  await waitFor(async () => (await nativeVolumeOf(cdp, embedded, 'v')) !== undefined, 'the embedded video');
+  near(await nativeVolumeOf(cdp, embedded, 'v'), 0.25, 'a cross-origin player follows the page it is embedded in');
+
+  await setStorage({ master: 0.5, sites: { '127.0.0.1': 0.5, 'a.av.test': 0.2 } });
+  near(await nativeVolumeOf(cdp, embedded, 'v'), 0.25, "the player's own host level does not reach it");
+  await setStorage({ master: 0.5, sites: { '127.0.0.1': 0.5 } });
 
   /* the page keeps its own value, and the two multiply */
   await evaluate(cdp, page.sessionId, 'document.getElementById("a").volume = 0.8');

@@ -28,7 +28,7 @@ patch — so a patch that only fools itself fails there.
 | file | job |
 | --- | --- |
 | `manifest.json` | permissions, the two content-script worlds, the version |
-| `src/domain.js` | the site key a level is stored under (`siteKey`, `siteOfUrl`) |
+| `src/domain.js` | the site key a level is stored under (`siteKey`, `siteOfUrl`, `siteKeyForFrame`) |
 | `src/bridge.js` | isolated world: reads storage, works out the domain, publishes the level |
 | `src/volume.js` | page world: patches `HTMLMediaElement.volume`, finds media, applies the level |
 | `src/popup.html/.css/.js` | the mixer: master row, one row per audible domain |
@@ -68,6 +68,13 @@ range always holds a level at or below that range.
   inherits the other's level. Do not reintroduce eTLD+1 folding:
   `tools/test.mjs` asserts four youtube hostnames give four keys, and
   `tools/e2e.mjs` asserts a level on `a.av.test` leaves `b.av.test` alone.
+- **A frame is keyed by the page around it, not by its own host.**
+  `siteKeyForFrame()` takes the top of the frame chain — readable directly when
+  it is same-origin, otherwise the last entry of `location.ancestorOrigins` —
+  and a player on another host therefore follows the page it is embedded in.
+  This is what makes a streaming site's slider work when the video comes from a
+  third-party player: without it the mixer row and the audio are keyed
+  differently and only the master reaches the sound.
 - **A page's own volume must read back unchanged.** The getter returns what the
   page set; only the native value is scaled. Store the page's value in `wanted`
   before writing.

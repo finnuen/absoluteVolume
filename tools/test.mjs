@@ -32,7 +32,7 @@ function is(actual, expected, label) {
 const domainSource = readFileSync(join(root, 'src', 'domain.js'), 'utf8');
 const sandbox = vm.createContext({ URL, console });
 vm.runInContext(domainSource, sandbox, { filename: 'src/domain.js' });
-const { siteKey, siteOfUrl } = sandbox.avDomain;
+const { siteKey, siteOfUrl, siteKeyForFrame } = sandbox.avDomain;
 
 console.log('site keys');
 {
@@ -73,6 +73,19 @@ console.log('site keys');
     'https://youtube.com/',
   ].map(siteOfUrl);
   is(new Set(keys).size, 4, 'every youtube host is a separate key');
+
+  // a frame is keyed by the page it sits in, not by the host serving it
+  is(siteKeyForFrame('www.youtube.com', 'www.youtube.com', []), 'www.youtube.com', 'a top-level page keys itself');
+  is(siteKeyForFrame('cdn.example.net', 'www.blog.com', ['https://www.blog.com']), 'www.blog.com', 'a same-origin top is read directly');
+  is(siteKeyForFrame('player.cdn.com', '', ['https://www.miruro.tv']), 'www.miruro.tv', 'a cross-origin frame follows its page');
+  is(
+    siteKeyForFrame('l.av2.test', '', ['http://m.av1.test:53311', 'http://127.0.0.1:53311']),
+    '127.0.0.1',
+    'the last ancestor origin is the top of a deep chain'
+  );
+  is(siteKeyForFrame('x.com', '', []), 'x.com', 'a frame with no readable chain keys itself');
+  is(siteKeyForFrame('x.com', '', ['null']), 'x.com', 'an opaque ancestor is skipped');
+  is(siteKeyForFrame('', '', ['https://a.com']), 'a.com', 'a nameless frame takes its page');
 }
 
 /* ---- the manifest -------------------------------------------------------- */

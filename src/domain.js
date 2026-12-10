@@ -33,5 +33,35 @@
     }
   }
 
-  globalThis.avDomain = { siteKey, siteOfUrl };
+  /**
+   * The key for a frame: the page the user is on, which is the top of the frame
+   * chain, not the host a player happens to be served from. An embedded player
+   * therefore follows the page it is embedded in, which is the site the user
+   * thinks they are adjusting.
+   *
+   * `own` is the frame's hostname, `top` the top-level hostname when the frame
+   * can read it (same origin), and `ancestors` its location.ancestorOrigins for
+   * the cross-origin case, where the last entry is the top of the chain.
+   */
+  function siteKeyForFrame(own, top, ancestors) {
+    const direct = siteKey(top);
+    if (direct) return direct;
+
+    if (ancestors && ancestors.length > 0) {
+      for (let i = ancestors.length - 1; i >= 0; i--) {
+        const origin = ancestors[i];
+        if (!origin || origin === 'null') continue;
+        try {
+          const host = new URL(origin).hostname;
+          if (host) return siteKey(host);
+        } catch (_) {
+          /* not a parseable origin; try the next one down */
+        }
+      }
+    }
+
+    return siteKey(own);
+  }
+
+  globalThis.avDomain = { siteKey, siteOfUrl, siteKeyForFrame };
 })();

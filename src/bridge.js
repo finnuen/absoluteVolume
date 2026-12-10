@@ -27,14 +27,17 @@
   let published = null;
 
   try {
-    let host = location.hostname;
-    if (!host) {
-      // about:blank and srcdoc frames report no hostname of their own; the
-      // embedding origin is the site the user believes the audio belongs to.
-      const origins = location.ancestorOrigins;
-      if (origins && origins.length > 0) host = new URL(origins[0]).hostname;
+    // The level belongs to the page in the address bar, so a player embedded
+    // from another host follows the page around it rather than that host.
+    let topHost = '';
+    try {
+      topHost = window.top.location.hostname;
+    } catch (_) {
+      topHost = ''; // cross-origin frame
     }
-    domain = globalThis.avDomain ? globalThis.avDomain.siteKey(host) : String(host || '').toLowerCase();
+    domain = globalThis.avDomain
+      ? globalThis.avDomain.siteKeyForFrame(location.hostname, topHost, location.ancestorOrigins)
+      : String(topHost || location.hostname || '').toLowerCase();
   } catch (_) {
     domain = '';
   }

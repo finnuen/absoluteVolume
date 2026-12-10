@@ -33,6 +33,9 @@ level can be set before it starts.
 - **Master** scales everything, in every tab, on every site.
 - **A site's slider** scales that hostname only, so a subdomain keeps its own
   level and nothing leaks up or down. The final level is `master × site`.
+- **A player served from another host follows the page around it.** When a site
+  embeds its video from a player host or a CDN, that frame uses the level of the
+  page in the address bar, so the row you see is the row that works.
 - **`100% 20% 10% 5% 2% 1%`** under a site's slider picks that slider's scale, for
   a site so loud that even 2% is too much and 1% is too little. Every scale is
   100 steps: 1%, 0.2%, 0.1%, 0.05%, 0.02% and 0.01% per step. Narrowing the scale
