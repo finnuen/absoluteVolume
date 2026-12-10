@@ -409,10 +409,10 @@ try {
   }
   await sleep(400);
 
-  await setStorage({ master: 0.5, sites: { '127.0.0.1': 0.5, 'av.test': 0.4 } });
-  near(await nativeVolumeOf(cdp, alpha.sessionId, 'a'), 0.2, 'a.av.test uses the level stored for the main domain av.test');
-  near(await nativeVolumeOf(cdp, beta.sessionId, 'a'), 0.2, 'b.av.test shares that same level');
-  near((await nativeVolume(cdp, page.sessionId)).a, 0.25, 'and another domain is untouched by it');
+  await setStorage({ master: 0.5, sites: { '127.0.0.1': 0.5, 'a.av.test': 0.4 } });
+  near(await nativeVolumeOf(cdp, alpha.sessionId, 'a'), 0.2, 'a.av.test uses the level stored for that hostname');
+  near(await nativeVolumeOf(cdp, beta.sessionId, 'a'), 0.5, 'b.av.test is not affected by its neighbour');
+  near((await nativeVolume(cdp, page.sessionId)).a, 0.25, 'and 127.0.0.1 keeps its own level');
 
   /* -- survives a reload, which is what "does not reset" means at this level -- */
   await cdp.send('Page.reload', { ignoreCache: false }, page.sessionId);
@@ -437,7 +437,7 @@ try {
         `JSON.stringify([...document.querySelectorAll('.channel')].map((li) => li.dataset.domain))`
       ).then((raw) => {
         const domains = JSON.parse(raw);
-        return domains.includes('av.test') ? domains : null;
+        return domains.includes('a.av.test') ? domains : null;
       }),
     'the mixer to list the playing site'
   ).catch(() => null);
@@ -447,7 +447,7 @@ try {
     cdp,
     popup.sessionId,
     `(() => {
-       const row = [...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'av.test');
+       const row = [...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'a.av.test');
        if (!row) return 'missing';
        const input = row.querySelector('input[type="range"]');
        input.value = '80';
@@ -462,7 +462,7 @@ try {
   const shownPercent = await evaluate(
     cdp,
     popup.sessionId,
-    `[...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'av.test').querySelector('.value').textContent`
+    `[...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'a.av.test').querySelector('.value').textContent`
   );
   ok(shownPercent === '80%', 'the row shows the new level', shownPercent);
 
@@ -482,7 +482,7 @@ try {
          if (window.__drag.down) window.__drag.lost++;
        }, true);
        document.addEventListener('input', () => { window.__drag.moves++; }, true);
-       const row = [...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'av.test');
+       const row = [...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'a.av.test');
        row.scrollIntoView({ block: 'center' });
        return true;
      })()`
@@ -494,7 +494,7 @@ try {
       cdp,
       popup.sessionId,
       `(() => {
-         const row = [...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'av.test');
+         const row = [...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'a.av.test');
          const input = row.querySelector('input[type="range"]');
          const box = input.getBoundingClientRect();
          return JSON.stringify({ x: box.left, y: box.top, w: box.width, h: box.height, value: Number(input.value) });
@@ -528,7 +528,7 @@ try {
       cdp,
       popup.sessionId,
       `(() => {
-         const row = [...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'av.test');
+         const row = [...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'a.av.test');
          const input = row.querySelector('input[type="range"]');
          return JSON.stringify({ ...window.__drag, value: Number(input.value) });
        })()`
@@ -540,7 +540,7 @@ try {
   near(await nativeVolumeOf(cdp, alpha.sessionId, 'a'), 0.15, 'the page follows a real drag across a refresh (0.5 x 0.3)');
 
   /* -- the narrow 20 / 10 / 5 percent scales ---------------------------------- */
-  const rowScript = `[...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'av.test')`;
+  const rowScript = `[...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === 'a.av.test')`;
   const pickRange = async (max) => {
     await evaluate(cdp, popup.sessionId, `${rowScript}.querySelector('.ranges button[data-max="${max}"]').click()`);
     await sleep(320);
@@ -595,8 +595,8 @@ try {
       true
     )
   );
-  ok(Math.abs(saved.sites['av.test'] - 0.015) < 0.0005, 'the stored level keeps the decimal', JSON.stringify(saved.sites));
-  ok(saved.ranges['av.test'] === 10, 'the chosen scale is remembered for that site', JSON.stringify(saved.ranges));
+  ok(Math.abs(saved.sites['a.av.test'] - 0.015) < 0.0005, 'the stored level keeps the decimal', JSON.stringify(saved.sites));
+  ok(saved.ranges['a.av.test'] === 10, 'the chosen scale is remembered for that site', JSON.stringify(saved.ranges));
 
   await pickRange(5);
   state = await readRow();
@@ -619,6 +619,27 @@ try {
   state = await readRow();
   ok(state.shown === '1.05%', 'the row shows two decimals when the step needs them', state.shown);
   near(await nativeVolumeOf(cdp, alpha.sessionId, 'a'), 0.00525, '1.05% under a 50% master plays at 0.00525', 0.0002);
+
+  await pickRange(2);
+  state = await readRow();
+  ok(state.max === '2' && state.step === '0.02', 'the 2% scale is 100 steps of 0.02%', JSON.stringify(state));
+
+  await evaluate(
+    cdp,
+    popup.sessionId,
+    `(() => {
+       const input = ${rowScript}.querySelector('input[type="range"]');
+       input.value = '1.44';
+       input.dispatchEvent(new Event('input', { bubbles: true }));
+       input.dispatchEvent(new Event('change', { bubbles: true }));
+       return true;
+     })()`
+  );
+  await sleep(400);
+
+  state = await readRow();
+  ok(state.shown === '1.44%', 'the 2% scale reports hundredths', state.shown);
+  near(await nativeVolumeOf(cdp, alpha.sessionId, 'a'), 0.0072, '1.44% under a 50% master plays at 0.0072', 0.0001);
 
   await pickRange(1);
   state = await readRow();
@@ -670,7 +691,7 @@ try {
   const cleared = JSON.parse(
     await evaluate(cdp, popup.sessionId, `chrome.storage.local.get({ ranges: {} }).then((all) => JSON.stringify(all))`, true)
   );
-  ok(cleared.ranges['av.test'] === undefined, 'choosing 100% clears the stored scale', JSON.stringify(cleared.ranges));
+  ok(cleared.ranges['a.av.test'] === undefined, 'choosing 100% clears the stored scale', JSON.stringify(cleared.ranges));
 
   await evaluate(cdp, popup.sessionId, `document.getElementById('mute').click()`);
   await sleep(400);

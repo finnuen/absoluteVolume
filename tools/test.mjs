@@ -32,52 +32,47 @@ function is(actual, expected, label) {
 const domainSource = readFileSync(join(root, 'src', 'domain.js'), 'utf8');
 const sandbox = vm.createContext({ URL, console });
 vm.runInContext(domainSource, sandbox, { filename: 'src/domain.js' });
-const { mainDomain, domainOfUrl } = sandbox.avDomain;
+const { siteKey, siteOfUrl } = sandbox.avDomain;
 
-console.log('main domains');
+console.log('site keys');
 {
   const cases = [
-    // subdomains collapse onto the main domain, which is the whole point
-    ['www.youtube.com', 'youtube.com'],
-    ['music.youtube.com', 'youtube.com'],
-    ['m.youtube.com', 'youtube.com'],
+    // one key per hostname: a subdomain is its own site and is never folded
+    // onto the domain above it
+    ['www.youtube.com', 'www.youtube.com'],
+    ['music.youtube.com', 'music.youtube.com'],
+    ['m.youtube.com', 'm.youtube.com'],
     ['youtube.com', 'youtube.com'],
     ['YOUTUBE.COM', 'youtube.com'],
-    ['youtube.com.', 'youtube.com'],
-    // multi-label public suffixes keep one more label
-    ['www.bbc.co.uk', 'bbc.co.uk'],
-    ['news.sky.com', 'sky.com'],
-    ['x.y.z.co.jp', 'z.co.jp'],
-    ['www.ex.com.au', 'ex.com.au'],
-    ['a.b.github.io', 'b.github.io'],
-    ['finn.github.io', 'finn.github.io'],
-    ['shop.example.co.uk', 'example.co.uk'],
-    // single label, IP literals, bare hosts
+    ['Music.YouTube.Com.', 'music.youtube.com'],
+    ['www.bbc.co.uk', 'www.bbc.co.uk'],
+    ['a.b.github.io', 'a.b.github.io'],
+    ['shop.example.co.uk', 'shop.example.co.uk'],
+    // single label, IP literals
     ['localhost', 'localhost'],
     ['127.0.0.1', '127.0.0.1'],
     ['192.168.1.10', '192.168.1.10'],
     ['[::1]', '[::1]'],
     ['', ''],
-    ['co.uk', 'co.uk'],
   ];
-  for (const [input, expected] of cases) is(mainDomain(input), expected, 'mainDomain(' + JSON.stringify(input) + ')');
+  for (const [input, expected] of cases) is(siteKey(input), expected, 'siteKey(' + JSON.stringify(input) + ')');
 
-  is(domainOfUrl('https://www.youtube.com/watch?v=1'), 'youtube.com', 'domainOfUrl https');
-  is(domainOfUrl('http://user:pass@a.b.example.com:8443/x'), 'example.com', 'domainOfUrl with credentials and port');
-  is(domainOfUrl('chrome://settings'), '', 'domainOfUrl chrome://');
-  is(domainOfUrl('chrome-extension://abc/popup.html'), '', 'domainOfUrl extension page');
-  is(domainOfUrl('file:///C:/x.html'), '', 'domainOfUrl file://');
-  is(domainOfUrl(undefined), '', 'domainOfUrl undefined');
-  is(domainOfUrl('not a url'), '', 'domainOfUrl garbage');
+  is(siteOfUrl('https://www.youtube.com/watch?v=1'), 'www.youtube.com', 'siteOfUrl https');
+  is(siteOfUrl('http://user:pass@a.b.example.com:8443/x'), 'a.b.example.com', 'siteOfUrl with credentials and port');
+  is(siteOfUrl('chrome://settings'), '', 'siteOfUrl chrome://');
+  is(siteOfUrl('chrome-extension://abc/popup.html'), '', 'siteOfUrl extension page');
+  is(siteOfUrl('file:///C:/x.html'), '', 'siteOfUrl file://');
+  is(siteOfUrl(undefined), '', 'siteOfUrl undefined');
+  is(siteOfUrl('not a url'), '', 'siteOfUrl garbage');
 
-  // a site and all of its subdomains must share one key
+  // subdomains of one site must each get their own key
   const keys = [
     'https://www.youtube.com/',
     'https://m.youtube.com/',
     'https://music.youtube.com/',
     'https://youtube.com/',
-  ].map(domainOfUrl);
-  is(new Set(keys).size, 1, 'every youtube host maps to one key');
+  ].map(siteOfUrl);
+  is(new Set(keys).size, 4, 'every youtube host is a separate key');
 }
 
 /* ---- the manifest -------------------------------------------------------- */

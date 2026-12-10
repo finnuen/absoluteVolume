@@ -9,7 +9,7 @@
  * there after a restart.
  */
 (() => {
-  const { domainOfUrl } = globalThis.avDomain;
+  const { siteOfUrl } = globalThis.avDomain;
 
   const els = {
     master: document.getElementById('master'),
@@ -129,12 +129,12 @@
   }
 
   /** The scales a site's slider can use, as the highest percent it reaches. */
-  const RANGES = [100, 20, 10, 5, 1];
+  const RANGES = [100, 20, 10, 5, 2, 1];
 
   /**
    * Every scale is 100 steps, so one arrow-key press or one pixel of drag means
    * the same fraction of the range whatever scale is chosen: 1%, 0.2%, 0.1%,
-   * 0.05% and 0.01% respectively.
+   * 0.05%, 0.02% and 0.01% respectively.
    */
   function stepFor(max) {
     return max === 100 ? 1 : max / 100;
@@ -306,7 +306,7 @@
 
     for (const tab of tabs) {
       if (!tab || tab.discarded) continue;
-      const domain = domainOfUrl(tab.url);
+      const domain = siteOfUrl(tab.url);
       if (!domain) continue;
 
       let item = map.get(domain);
@@ -419,7 +419,7 @@
     state.ranges = { ...(stored.ranges || {}) };
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    activeDomain = tab ? domainOfUrl(tab.url) : '';
+    activeDomain = tab ? siteOfUrl(tab.url) : '';
 
     paintMaster();
     await refresh();

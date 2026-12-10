@@ -34,7 +34,7 @@
       const origins = location.ancestorOrigins;
       if (origins && origins.length > 0) host = new URL(origins[0]).hostname;
     }
-    domain = globalThis.avDomain ? globalThis.avDomain.mainDomain(host) : String(host || '').toLowerCase();
+    domain = globalThis.avDomain ? globalThis.avDomain.siteKey(host) : String(host || '').toLowerCase();
   } catch (_) {
     domain = '';
   }
