@@ -43,6 +43,9 @@
   let observedDocumentElement = null;
   let attributeObserver = null;
 
+  /** element -> the volume and mute flag a write of ours put there */
+  const ownWrites = new WeakMap();
+
   const clamp01 = (n) => (n < 0 ? 0 : n > 1 ? 1 : n);
 
   const readNative = (el) => {
@@ -80,7 +83,13 @@
     }
 
     const target = clamp01(want * gain);
-    if (Math.abs(readNative(el) - target) > 0.0005) writeNative(el, target);
+    if (Math.abs(readNative(el) - target) > 0.0005) {
+      // Remembered so the volumechange this causes can be kept out of the
+      // page's hands: a player that reacts to any volume change of its own
+      // would otherwise re-apply whatever mute it last saw.
+      ownWrites.set(el, { volume: target, muted: el.muted });
+      writeNative(el, target);
+    }
   }
 
   function scan(root) {
@@ -189,6 +198,9 @@
     if (!root || watchedRoots.has(root)) return;
     watchedRoots.add(root);
     shadowRoots.push(root);
+    // volumechange does not leave a shadow tree, so the root needs its own
+    // listener for the events the document never sees.
+    root.addEventListener('volumechange', onVolumeChange, true);
     const observer = new MutationObserver((records) => {
       for (const record of records) {
         const added = record.addedNodes;
@@ -216,21 +228,38 @@
   document.addEventListener('canplay', onMediaEvent, true);
   document.addEventListener('loadstart', onMediaEvent, true);
 
-  document.addEventListener(
-    'volumechange',
-    (event) => {
-      const el = event.target;
-      if (!(el instanceof HTMLMediaElement)) return;
-      const want = wanted.get(el);
-      const target = clamp01((want === undefined ? 1 : want) * gain);
-      if (Math.abs(readNative(el) - target) <= 0.0005) return;
-      // Written from somewhere our setter does not cover: take it as the page's
-      // own volume and scale it again.
-      wanted.set(el, clamp01(readNative(el)));
-      applyTo(el);
-    },
-    true
-  );
+  /**
+   * A volume change we made to apply the user's level is not the page's
+   * business. Some players treat any volumechange as a cue to re-apply their
+   * own state, and that state can still say "muted" long after the user
+   * unmuted — which silences the element the moment a slider moves. A page's
+   * own changes are never swallowed, only the ones we made ourselves.
+   */
+  function onVolumeChange(event) {
+    const el = event.target;
+    if (!(el instanceof HTMLMediaElement)) return;
+
+    const own = ownWrites.get(el);
+    if (own !== undefined) {
+      ownWrites.delete(el);
+      const untouched = Math.abs(readNative(el) - own.volume) <= 0.0005 && el.muted === own.muted;
+      if (untouched) {
+        event.stopImmediatePropagation();
+        return;
+      }
+    }
+
+    const want = wanted.get(el);
+    const target = clamp01((want === undefined ? 1 : want) * gain);
+    if (Math.abs(readNative(el) - target) <= 0.0005) return;
+
+    // Written from somewhere our setter does not cover: take it as the page's
+    // own volume and scale it again.
+    wanted.set(el, clamp01(readNative(el)));
+    applyTo(el);
+  }
+
+  document.addEventListener('volumechange', onVolumeChange, true);
 
   const documentObserver = new MutationObserver((records) => {
     for (const record of records) {

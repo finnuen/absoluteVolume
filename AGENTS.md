@@ -78,6 +78,13 @@ range always holds a level at or below that range.
 - **A page's own volume must read back unchanged.** The getter returns what the
   page set; only the native value is scaled. Store the page's value in `wanted`
   before writing.
+- **Our own volume writes stay out of the page's hands.** `applyTo()` records
+  each write in `ownWrites`, and `onVolumeChange()` stops that event before the
+  page's listeners run — only when the element's volume and mute flag are still
+  exactly what we wrote. A page's own writes are never stopped. Players that
+  treat any volume change as "re-apply our state" otherwise mute themselves the
+  moment a slider moves; `tools/e2e.mjs` contains one and fails if it is
+  triggered.
 - **Nothing may silence a player.** Do not add `createMediaElementSource` or
   Web Audio rerouting: cross-origin media without CORS headers goes silent, and
   pages that already use an audio graph would be attenuated twice.

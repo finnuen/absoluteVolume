@@ -86,12 +86,37 @@ const PAGE = `<!doctype html>
 </body>
 </html>`;
 
+// A player that re-applies a stale "muted" state whenever it sees a volume
+// change it did not make, the way the Reddit feed player does.
+const PLAYER = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>absoluteVolume player</title></head>
+<body>
+  <audio id="p" src="/tone.wav" preload="auto" loop></audio>
+  <script>
+    var p = document.getElementById('p');
+    window.__mutes = 0;
+    window.__enforce = false;
+    p.addEventListener('volumechange', function () {
+      if (window.__enforce) { p.muted = true; window.__mutes++; }
+    });
+    // the element is audible, but the store still says muted
+    window.__enforce = true;
+  </script>
+</body>
+</html>`;
+
 function startServer() {
   const wav = toneWav();
   const server = createServer((request, response) => {
     if (request.url === '/tone.wav') {
       response.writeHead(200, { 'content-type': 'audio/wav', 'content-length': wav.length, 'accept-ranges': 'none' });
       response.end(wav);
+      return;
+    }
+    if (request.url === '/player') {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(PLAYER);
       return;
     }
     // The top page embeds a player from another site, the way streaming sites do.
@@ -726,6 +751,32 @@ try {
   await evaluate(cdp, popup.sessionId, `document.getElementById('mute').click()`);
   await sleep(400);
   near((await nativeVolume(cdp, page.sessionId)).a, 0.25, 'unmuting restores the previous master level');
+
+  /* -- a player that re-mutes on any volume change --------------------------- */
+  const player = await openTarget(cdp, pageUrl + 'player');
+  await waitFor(async () => (await evaluate(cdp, player.sessionId, 'document.readyState')) === 'complete', 'the player page');
+  await sleep(300);
+
+  await setStorage({ master: 0.5, sites: { '127.0.0.1': 0.5 } });
+  await sleep(500);
+
+  near(await nativeVolumeOf(cdp, player.sessionId, 'p'), 0.25, 'the player element carries the level');
+  ok(
+    (await evaluate(cdp, player.sessionId, 'document.getElementById("p").muted')) === false,
+    'a player that re-mutes on volume changes stays unmuted'
+  );
+  ok((await evaluate(cdp, player.sessionId, 'window.__mutes')) === 0, 'its handler never saw our write');
+
+  await evaluate(cdp, player.sessionId, 'document.getElementById("p").volume = 0.8');
+  await sleep(300);
+  const pageMute = JSON.parse(
+    await evaluate(
+      cdp,
+      player.sessionId,
+      'JSON.stringify({ muted: document.getElementById("p").muted, mutes: window.__mutes })'
+    )
+  );
+  ok(pageMute.muted === true, "the page's own volume change still reaches it", JSON.stringify(pageMute));
 
   /* -- no exceptions from the extension -- */
   const noise = launched.log.join('');
