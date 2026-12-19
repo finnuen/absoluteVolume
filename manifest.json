@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "absoluteVolume",
-  "version": "1.7",
+  "version": "1.13",
   "description": "One master volume for the whole browser, plus a slider for every site that is playing.",
   "minimum_chrome_version": "119",
   "permissions": ["storage", "favicon"],
@@ -30,7 +30,7 @@
       "match_origin_as_fallback": true,
       "run_at": "document_start",
       "world": "ISOLATED",
-      "js": ["src/domain.js", "src/bridge.js"]
+      "js": ["src/domain.js", "src/levels.js", "src/bridge.js", "src/overlay.js"]
     },
     {
       "matches": ["<all_urls>"],

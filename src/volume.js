@@ -43,7 +43,11 @@
   let observedDocumentElement = null;
   let attributeObserver = null;
 
-  /** element -> the volume and mute flag a write of ours put there */
+  /** Below this a "video" is an ad slot or a tracking pixel, not a player. */
+  const MIN_WIDTH = 120;
+  const MIN_HEIGHT = 60;
+
+  /** element -> the volumes and mute flags our writes left, oldest first */
   const ownWrites = new WeakMap();
 
   const clamp01 = (n) => (n < 0 ? 0 : n > 1 ? 1 : n);
@@ -84,10 +88,13 @@
 
     const target = clamp01(want * gain);
     if (Math.abs(readNative(el) - target) > 0.0005) {
-      // Remembered so the volumechange this causes can be kept out of the
-      // page's hands: a player that reacts to any volume change of its own
-      // would otherwise re-apply whatever mute it last saw.
-      ownWrites.set(el, { volume: target, muted: el.muted });
+      // Queued, not just remembered: two writes can land before either
+      // volumechange is dispatched, and each event has to match its own write.
+      // A single slot lets the second overwrite the first, and the leftover
+      // event then looks like a change the page made.
+      const queue = ownWrites.get(el) || [];
+      queue.push({ volume: target, muted: el.muted });
+      ownWrites.set(el, queue);
       writeNative(el, target);
     }
   }
@@ -105,7 +112,15 @@
 
   function applyAll() {
     scan(document);
-    for (let i = 0; i < shadowRoots.length; i++) scan(shadowRoots[i]);
+    for (let i = shadowRoots.length - 1; i >= 0; i--) {
+      const root = shadowRoots[i];
+      // A component that left the page must not be scanned forever.
+      if (!root.host || !root.host.isConnected) {
+        shadowRoots.splice(i, 1);
+        continue;
+      }
+      scan(root);
+    }
 
     // Elements that no query can reach: new Audio(), or a detached <video>.
     for (let i = known.length - 1; i >= 0; i--) {
@@ -170,7 +185,7 @@
   });
 
   if (typeof nativePlay === 'function') {
-    mediaProto.play = function play(...args) {
+    const play = function play(...args) {
       try {
         applyTo(this);
       } catch (_) {
@@ -178,6 +193,14 @@
       }
       return nativePlay.apply(this, args);
     };
+    try {
+      // Look like the original for anyone that inspects it.
+      Object.defineProperty(play, 'name', { value: 'play', configurable: true });
+      Object.defineProperty(play, 'length', { value: nativePlay.length, configurable: true });
+    } catch (_) {
+      /* cosmetic only */
+    }
+    mediaProto.play = play;
   }
 
   const nativeAttachShadow = Element.prototype.attachShadow;
@@ -220,6 +243,7 @@
   const onMediaEvent = (event) => {
     const el = event.target;
     if (el instanceof HTMLMediaElement) applyTo(el);
+    updatePlaying();
   };
 
   document.addEventListener('play', onMediaEvent, true);
@@ -239,15 +263,19 @@
     const el = event.target;
     if (!(el instanceof HTMLMediaElement)) return;
 
-    const own = ownWrites.get(el);
-    if (own !== undefined) {
-      ownWrites.delete(el);
-      const untouched = Math.abs(readNative(el) - own.volume) <= 0.0005 && el.muted === own.muted;
-      if (untouched) {
-        event.stopImmediatePropagation();
-        return;
-      }
+    const queue = ownWrites.get(el);
+    let record;
+    if (queue && queue.length > 0) {
+      record = queue.shift();
+      if (queue.length === 0) ownWrites.delete(el);
     }
+    if (record && Math.abs(readNative(el) - record.volume) <= 0.0005 && el.muted === record.muted) {
+      event.stopImmediatePropagation();
+      return;
+    }
+
+    // A page's own change, including a mute, can start or stop sound.
+    updatePlaying();
 
     const want = wanted.get(el);
     const target = clamp01((want === undefined ? 1 : want) * gain);
@@ -259,7 +287,59 @@
     applyTo(el);
   }
 
-  document.addEventListener('volumechange', onVolumeChange, true);
+  // On window, the first stop of the capture path, so a page listener on
+  // window capture still runs after ours rather than before. A shadow tree's
+  // volumechange never gets here (the event is not composed) and is handled by
+  // the listener watchShadow() puts on each root.
+  window.addEventListener('volumechange', onVolumeChange, true);
+
+  /* ---- what is playing, for the floating bar ------------------------------- */
+
+  // The pill cannot see into shadow roots from the isolated world, so it does
+  // not search for players at all: this script, which already knows every one
+  // of them, publishes a single flag and the pill reads it.
+  const PLAYING_ATTRIBUTE = 'data-av-playing';
+  let playingPublished = null;
+  let playingQueued = false;
+
+  function isMakingSound(el) {
+    if (el.paused || el.ended || el.muted || el.readyState < 2) return false;
+    if (el instanceof HTMLVideoElement) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width < MIN_WIDTH || rect.height < MIN_HEIGHT) return false;
+    }
+    return true;
+  }
+
+  function anyMakingSound() {
+    for (const el of document.querySelectorAll('audio, video')) if (isMakingSound(el)) return true;
+    for (const root of shadowRoots) {
+      if (!root.host || !root.host.isConnected) continue;
+      for (const el of root.querySelectorAll('audio, video')) if (isMakingSound(el)) return true;
+    }
+    for (const ref of known) {
+      const el = ref.deref();
+      if (el && isMakingSound(el)) return true;
+    }
+    return false;
+  }
+
+  function publishPlaying() {
+    playingQueued = false;
+    const root = document.documentElement;
+    if (!root) return;
+    const playing = anyMakingSound();
+    if (playing === playingPublished && root.getAttribute(PLAYING_ATTRIBUTE) !== null) return;
+    playingPublished = playing;
+    root.setAttribute(PLAYING_ATTRIBUTE, playing ? '1' : '0');
+  }
+
+  /** Recomputes once per task, however many things changed in it. */
+  function updatePlaying() {
+    if (playingQueued) return;
+    playingQueued = true;
+    setTimeout(publishPlaying, 0);
+  }
 
   const documentObserver = new MutationObserver((records) => {
     for (const record of records) {
@@ -271,6 +351,7 @@
         else scan(node);
       }
     }
+    updatePlaying();
   });
 
   let observedTree = null;
@@ -293,6 +374,7 @@
   observeDocument();
   bind();
   scan(document);
+  publishPlaying();
 
   document.addEventListener('DOMContentLoaded', () => {
     bind();
@@ -315,6 +397,7 @@
       observeDocumentSafe();
       bind();
       applyAll();
+      updatePlaying();
     } catch (_) {
       /* keep the page alive no matter what */
     }

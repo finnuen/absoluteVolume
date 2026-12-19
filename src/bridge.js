@@ -61,7 +61,8 @@
 
   function load() {
     try {
-      chrome.storage.local.get({ master: 1, sites: {} }, (got) => {
+      const defaults = globalThis.avLevels ? globalThis.avLevels.storageDefaults() : { master: 1, sites: {} };
+      chrome.storage.local.get(defaults, (got) => {
         if (chrome.runtime.lastError) return;
         master = level(got.master, 1);
         setSites(got.sites);

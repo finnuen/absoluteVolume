@@ -88,6 +88,70 @@ console.log('site keys');
   is(siteKeyForFrame('', '', ['https://a.com']), 'a.com', 'a nameless frame takes its page');
 }
 
+/* ---- levels -------------------------------------------------------------- */
+
+const levelsSource = readFileSync(join(root, 'src', 'levels.js'), 'utf8');
+const levelSandbox = vm.createContext({ console });
+vm.runInContext(levelsSource, levelSandbox, { filename: 'src/levels.js' });
+const levels = levelSandbox.avLevels;
+
+console.log('levels');
+{
+  is(levels.RANGES.join(','), '100,20,10,5,2,1', 'the scales');
+  is(levels.stepFor(100), 1, 'step on 100%');
+  is(levels.stepFor(5), 0.05, 'step on 5%');
+  is(levels.stepFor(1), 0.01, 'step on 1%');
+  for (const max of levels.RANGES) ok(Math.abs(max / levels.stepFor(max) - 100) < 1e-9, 'every scale is 100 steps: ' + max);
+
+  is(levels.rangeOf({ 'a.com': 20 }, 'a.com'), 20, 'a stored scale');
+  is(levels.rangeOf({ 'a.com': 7 }, 'a.com'), 100, 'an unknown scale falls back to 100');
+  is(levels.rangeOf({}, 'a.com'), 100, 'no scale');
+  is(levels.rangeOf(undefined, 'a.com'), 100, 'no ranges at all');
+
+  is(levels.levelOf({ 'a.com': 0.4 }, 'a.com'), 0.4, 'a stored level');
+  is(levels.levelOf({ 'a.com': 5 }, 'a.com'), 1, 'a level is clamped');
+  is(levels.levelOf({}, 'a.com'), 1, 'no level');
+
+  is(levels.formatPercent(1), '100%', 'format 1');
+  is(levels.formatPercent(0.015), '1.5%', 'format 1.5%');
+  is(levels.formatPercent(0.0105), '1.05%', 'format 1.05%');
+  is(levels.formatPercent(0.0035), '0.35%', 'format 0.35%');
+  is(levels.formatPercent(0), '0%', 'format 0');
+
+  // every key the extension reads has a default, and two calls share nothing
+  const defaults = levels.storageDefaults();
+  for (const key of ['master', 'muteBefore', 'sites', 'ranges', 'overlay', 'overlayOffset']) {
+    ok(key in defaults, 'a default for ' + key);
+  }
+  is(defaults.master, 1, 'master defaults to 1');
+  is(defaults.overlay, true, 'the floating bar defaults to on');
+  const other = levels.storageDefaults();
+  ok(other.sites !== defaults.sites && other.overlayOffset !== defaults.overlayOffset, 'two calls do not share their objects');
+
+  // the scale follows the level: coarse far from zero, fine near it
+  const brackets = [
+    [1, 100], [0.5, 100], [0.21, 100],
+    [0.2, 20], [0.15, 20], [0.11, 20],
+    [0.1, 10], [0.07, 10], [0.051, 10],
+    [0.05, 5], [0.03, 5], [0.021, 5],
+    [0.02, 2], [0.015, 2], [0.011, 2],
+    [0.01, 1], [0.005, 1], [0, 1],
+  ];
+  for (const [level, scale] of brackets) is(levels.autoScaleFor(level), scale, 'auto scale at ' + level * 100 + '%');
+
+  const stepDown = (level, steps) => levels.nudge(level, steps) - level;
+  ok(Math.abs(stepDown(0.5, -1) + 0.01) < 1e-9, '1% steps above 20%');
+  ok(Math.abs(stepDown(0.15, -1) + 0.002) < 1e-9, '0.2% steps between 20 and 10%');
+  ok(Math.abs(stepDown(0.07, -1) + 0.001) < 1e-9, '0.1% steps between 10 and 5%');
+  ok(Math.abs(stepDown(0.03, -1) + 0.0005) < 1e-9, '0.05% steps between 5 and 2%');
+  ok(Math.abs(stepDown(0.015, -1) + 0.0002) < 1e-9, '0.02% steps between 2 and 1%');
+  ok(Math.abs(stepDown(0.005, -1) + 0.0001) < 1e-9, '0.01% steps below 1%');
+  is(levels.nudge(0, -5), 0, 'nudging down at 0 stays 0');
+  is(levels.nudge(1, 5), 1, 'nudging up at 100% stays 100%');
+  ok(levels.nudge(0.5, 100) === 1, 'a long drag up reaches 100%');
+  ok(levels.nudge(0.5, -100) < 0.1, 'a long drag down crosses into the fine scales');
+}
+
 /* ---- the manifest -------------------------------------------------------- */
 
 console.log('manifest');
@@ -137,6 +201,7 @@ if (manifest) {
       ok(existsSync(join(dirname(popup), target)), 'popup references an existing file: ' + target);
     }
     ok(/<script src="domain\.js"><\/script>/.test(html), 'popup loads domain.js');
+    ok(/<script src="levels\.js"><\/script>/.test(html), 'popup loads levels.js');
     ok(/<script src="popup\.js"><\/script>/.test(html), 'popup loads popup.js');
   }
 }
@@ -146,8 +211,10 @@ if (manifest) {
 console.log('scripts parse');
 for (const file of [
   'src/domain.js',
+  'src/levels.js',
   'src/bridge.js',
   'src/volume.js',
+  'src/overlay.js',
   'src/popup.js',
 ]) {
   try {

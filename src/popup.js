@@ -10,6 +10,7 @@
  */
 (() => {
   const { siteOfUrl } = globalThis.avDomain;
+  const { RANGES, clamp01, stepFor, formatPercent, levelOf, storageDefaults } = globalThis.avLevels;
 
   const els = {
     master: document.getElementById('master'),
@@ -19,9 +20,10 @@
     list: document.getElementById('list'),
     empty: document.getElementById('empty'),
     count: document.getElementById('count'),
+    overlayToggle: document.getElementById('overlay-toggle'),
   };
 
-  const state = { master: 1, muteBefore: 1, sites: Object.create(null), ranges: Object.create(null) };
+  const state = { master: 1, muteBefore: 1, sites: Object.create(null), ranges: Object.create(null), overlay: true };
   const rows = new Map();
 
   let activeDomain = '';
@@ -30,11 +32,6 @@
   let refreshing = false;
   const dirty = new Set();
 
-  const clamp01 = (value) => {
-    const number = Number(value);
-    if (!Number.isFinite(number)) return 1;
-    return Math.min(1, Math.max(0, number));
-  };
   const percent = (value) => Math.round(clamp01(value) * 100);
 
   /* ---- writing ---------------------------------------------------------- */
@@ -108,11 +105,22 @@
     flush();
   });
 
+  /* ---- the floating control bar ------------------------------------------ */
+
+  function paintOverlayToggle() {
+    els.overlayToggle.setAttribute('aria-checked', state.overlay ? 'true' : 'false');
+  }
+
+  els.overlayToggle.addEventListener('click', () => {
+    state.overlay = !state.overlay;
+    paintOverlayToggle();
+    chrome.storage.local.set({ overlay: state.overlay }).catch(() => {});
+  });
+
   /* ---- per site --------------------------------------------------------- */
 
   function siteValue(domain) {
-    const value = state.sites[domain];
-    return typeof value === 'number' ? clamp01(value) : 1;
+    return levelOf(state.sites, domain);
   }
 
   function setSite(domain, value) {
@@ -122,27 +130,8 @@
     save('sites');
   }
 
-  /** A level as the row shows it: up to two decimals, trailing zeros dropped. */
-  function formatPercent(level) {
-    const value = Math.round(clamp01(level) * 10000) / 100;
-    return String(value) + '%';
-  }
-
-  /** The scales a site's slider can use, as the highest percent it reaches. */
-  const RANGES = [100, 20, 10, 5, 2, 1];
-
-  /**
-   * Every scale is 100 steps, so one arrow-key press or one pixel of drag means
-   * the same fraction of the range whatever scale is chosen: 1%, 0.2%, 0.1%,
-   * 0.05%, 0.02% and 0.01% respectively.
-   */
-  function stepFor(max) {
-    return max === 100 ? 1 : max / 100;
-  }
-
   function rangeOf(domain) {
-    const value = state.ranges[domain];
-    return RANGES.indexOf(value) > 0 ? value : 100;
+    return globalThis.avLevels.rangeOf(state.ranges, domain);
   }
 
   /**
@@ -285,6 +274,14 @@
       dragging = item.domain;
     });
 
+    // The release can be missed - the popup loses the pointer, the row is
+    // rebuilt - and `dragging` would then block every refresh for good.
+    input.addEventListener('lostpointercapture', () => {
+      if (dragging !== item.domain) return;
+      dragging = '';
+      flush();
+    });
+
     value.addEventListener('click', () => {
       if (siteValue(item.domain) >= 0.999 && rangeOf(item.domain) === 100) return;
       // Back to 100% cannot be shown on a narrower track, so the range goes too.
@@ -401,6 +398,10 @@
     if (changes.muteBefore) state.muteBefore = clamp01(changes.muteBefore.newValue) || 1;
     if (changes.sites) state.sites = { ...(changes.sites.newValue || {}) };
     if (changes.ranges) state.ranges = { ...(changes.ranges.newValue || {}) };
+    if (changes.overlay) {
+      state.overlay = changes.overlay.newValue !== false;
+      paintOverlayToggle();
+    }
     paintMaster();
     for (const [domain, row] of rows) paintRow(row, domain, false);
   });
@@ -412,11 +413,13 @@
   chrome.tabs.onActivated.addListener(scheduleRefresh);
 
   async function init() {
-    const stored = await chrome.storage.local.get({ master: 1, muteBefore: 1, sites: {}, ranges: {} });
+    const stored = await chrome.storage.local.get(storageDefaults());
     state.master = clamp01(stored.master);
     state.muteBefore = clamp01(stored.muteBefore) || 1;
     state.sites = { ...(stored.sites || {}) };
     state.ranges = { ...(stored.ranges || {}) };
+    state.overlay = stored.overlay !== false;
+    paintOverlayToggle();
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     activeDomain = tab ? siteOfUrl(tab.url) : '';
@@ -426,5 +429,8 @@
     setInterval(refresh, 1000);
   }
 
-  init().catch(() => {});
+  init().catch((error) => {
+    // No log file here; the popup's console (Inspect) is the one place to see it.
+    console.error('absoluteVolume: the popup could not start', error);
+  });
 })();

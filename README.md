@@ -8,7 +8,7 @@ A volume mixer for Chromium browsers: one **master** slider for the whole
 browser, plus a slider for every site that is playing sound — the way the Windows
 volume mixer lists the apps that are making noise.
 
-![The popup: music.youtube.com and www.youtube.com as separate rows, on the 10% and 2% scales](docs/popup.png)
+![The popup: master at 60%, the Floating control bar switch, and a site at 1.45% on the 5% scale](docs/popup.png)
 
 The level you set belongs to the **hostname**, so `music.youtube.com` and
 `www.youtube.com` are two separate entries, and it is remembered after a restart.
@@ -46,6 +46,16 @@ level can be set before it starts.
 - **Reset all** puts every slider back to 100. Clicking a site's percentage
   resets that one site.
 
+A **floating bar** also sits on the page: a small pill with a move handle and the
+level as a percentage. The percentage is the slider - drag it sideways and the
+level changes one step per 2 pixels, with the step following the level on its
+own: 1% above 20%, 0.2% between 20 and 10, 0.1% between 10 and 5, 0.05% between 5
+and 2, 0.02% between 2 and 1 and 0.01% below that. Holding the pointer at the
+edge of the window keeps the level moving instead of stopping there. It is
+always on screen, sits exactly where you put it - it never moves on its own -
+and is remembered where you left it, across reloads too. The
+`Floating control bar` switch in the popup turns it off.
+
 Changes apply immediately to tabs that are already open, and are stored in
 `chrome.storage.local`, so they survive closing the browser, restarting the
 machine, and reloading any page.
@@ -62,7 +72,11 @@ element actually plays at `0.6 × master × site`.
   volume accessor.
 - `src/bridge.js` runs in the extension's isolated world, works out the hostname,
   and publishes the resulting level as a `data-av-gain` attribute.
+- `src/overlay.js` runs in the same world and draws the floating slider over the
+  playing player.
 - `src/domain.js` is the one place that decides what a site's key is.
+- `src/levels.js` is the one place that decides what a level, a scale and a
+  percentage mean; the popup and the floating slider both load it.
 
 ## Limits
 

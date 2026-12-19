@@ -1,0 +1,38 @@
+# Checks that run on GitHub's machines, not only on a developer's.
+#
+#   unit     every push and pull request - tools/test.mjs, no browser, ~1s
+#   browser  on demand only - tools/e2e.mjs drives a real Chromium browser and
+#            real media playback, which is slow and occasionally flaky in
+#            headless mode, so it is a manual run rather than a gate
+#
+# The tools are Windows PowerShell, so the runner is windows-latest, which also
+# comes with Chrome and Edge already installed for the browser checks.
+
+name: checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit:
+    name: unit checks
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/test.mjs
+
+  browser:
+    name: browser checks
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/e2e.mjs

@@ -81,8 +81,8 @@ const PAGE = `<!doctype html>
 <html>
 <head><meta charset="utf-8"><title>absoluteVolume e2e</title></head>
 <body>
-  <audio id="a" src="/tone.wav" preload="auto" loop></audio>
-  <video id="v" src="/tone.wav" preload="auto" loop width="160"></video>
+  <audio id="a" src="/tone.wav" preload="none" loop></audio>
+  <video id="v" src="/tone.wav" preload="none" loop width="160"></video>
 </body>
 </html>`;
 
@@ -92,7 +92,7 @@ const PLAYER = `<!doctype html>
 <html>
 <head><meta charset="utf-8"><title>absoluteVolume player</title></head>
 <body>
-  <audio id="p" src="/tone.wav" preload="auto" loop></audio>
+  <audio id="p" src="/tone.wav" preload="none" loop></audio>
   <script>
     var p = document.getElementById('p');
     window.__mutes = 0;
@@ -103,6 +103,31 @@ const PLAYER = `<!doctype html>
     // the element is audible, but the store still says muted
     window.__enforce = true;
   </script>
+</body>
+</html>`;
+
+// A web-component player: the <video> lives in a shadow root and starts muted,
+// the way Reddit's feed player is built.
+const SHADOW_PAGE = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>absoluteVolume shadow</title></head>
+<body>
+  <div id="host"></div>
+  <script>
+    const root = document.getElementById('host').attachShadow({ mode: 'open' });
+    root.innerHTML = '<video id="sv" src="/tone.wav" preload="none" muted loop></video>';
+  </script>
+</body>
+</html>`;
+
+// The shadow page inside a frame: a pill in a frame only appears while that
+// frame plays, so this proves the shadow root was found without relying on
+// where the pill sits.
+const SHADOW_FRAME = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>absoluteVolume shadow frame</title></head>
+<body>
+  <iframe id="f" src="/shadow" style="width:640px;height:360px"></iframe>
 </body>
 </html>`;
 
@@ -117,6 +142,16 @@ function startServer() {
     if (request.url === '/player') {
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       response.end(PLAYER);
+      return;
+    }
+    if (request.url === '/shadow') {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(SHADOW_PAGE);
+      return;
+    }
+    if (request.url === '/shadowframe') {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(SHADOW_FRAME);
       return;
     }
     // The top page embeds a player from another site, the way streaming sites do.
@@ -478,6 +513,13 @@ try {
   );
 
   /* -- the popup's own controls ---------------------------------------------- */
+  // The mixer lists the site you are looking at, so make that tab the active
+  // one and reload the popup: whether headless audio counts as "audible" is
+  // not reliable enough to depend on.
+  await cdp.send('Target.activateTarget', { targetId: alpha.targetId });
+  await evaluate(cdp, popup.sessionId, 'location.reload()');
+  await sleep(900);
+
   const listed = await waitFor(
     () =>
       evaluate(
@@ -752,6 +794,272 @@ try {
   await sleep(400);
   near((await nativeVolume(cdp, page.sessionId)).a, 0.25, 'unmuting restores the previous master level');
 
+  /* -- the floating slider --------------------------------------------------- */
+  await setStorage({ master: 0.5, sites: { '127.0.0.1': 0.5 }, ranges: {} });
+  // A fresh tab: the long-lived one has had its media element loaded, muted and
+  // written to many times over, and that element no longer reaches playback.
+  const overlayPage = await openTarget(cdp, pageUrl);
+  await waitFor(async () => (await evaluate(cdp, overlayPage.sessionId, 'document.readyState')) === 'complete', 'the overlay test page');
+  // Playback is requested but not waited for: the pill is always visible, and
+  // the anchoring test later is the one that needs a video that really plays.
+  await evaluate(cdp, overlayPage.sessionId, 'document.getElementById("a").play().catch(() => 0)');
+  await sleep(500);
+
+  const widget = () =>
+    inIsolatedWorld(
+      cdp,
+      overlayPage.sessionId,
+      `(() => {
+         const host = document.getElementById('absolute-volume-overlay');
+         const card = host && host.shadowRoot && host.shadowRoot.querySelector('.card');
+         if (!card) return JSON.stringify({ present: false });
+         const pct = card.querySelector('.pct');
+         return JSON.stringify({
+           present: true,
+           shown: card.classList.contains('shown'),
+           pct: pct.textContent,
+           role: pct.getAttribute('role'),
+         });
+       })()`
+    ).then(JSON.parse);
+
+  const shown = await waitFor(async () => {
+    const state = await widget();
+    // paint() runs when storage arrives, a moment after the card is shown
+    return state.present && state.shown && state.pct === '50%' ? state : null;
+  }, 'the floating bar to appear');
+
+  ok(shown.role === 'slider', 'the percentage is the slider', shown.role);
+  ok(shown.pct === '50%', 'it shows the site level', shown.pct);
+
+  /* drag the percentage: one pixel per step, the step following the level */
+  const dragPct = async (pixels) => {
+    const box = JSON.parse(
+      await inIsolatedWorld(
+        cdp,
+        overlayPage.sessionId,
+        `(() => {
+           const pct = document.getElementById('absolute-volume-overlay').shadowRoot.querySelector('.pct');
+           const rect = pct.getBoundingClientRect();
+           return JSON.stringify({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+         })()`
+      )
+    );
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', buttons: 1, clickCount: 1 }, overlayPage.sessionId);
+    for (let step = 1; step <= Math.abs(pixels); step++) {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x + Math.sign(pixels) * step, y: box.y, button: 'left', buttons: 1 }, overlayPage.sessionId);
+    }
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x + pixels, y: box.y, button: 'left', buttons: 0, clickCount: 1 }, overlayPage.sessionId);
+    await sleep(250);
+    return widget();
+  };
+
+  // 50% -> 20% is 30 pixels of 1% steps
+  // The step follows the level: the same 10px covers 10% high up but only 2%
+  // under 20 and 1% under 10. Each starting point is set exactly, so the
+  // bracket is known; exact pixel counts are not asserted, since a synthetic
+  // mouse move can coalesce.
+  const pctNumber = (state) => Number(String(state.pct).replace('%', ''));
+
+  const drop = async (start) => {
+    await setStorage({ sites: { '127.0.0.1': start } });
+    await sleep(300);
+    return start - pctNumber(await dragPct(-20)) / 100;
+  };
+
+  const coarse = await drop(0.5);
+  ok(Math.abs(coarse - 0.1) <= 0.011, '20px at 50% takes 10%, one step per 2px', String(coarse));
+
+  const mid = await drop(0.19);
+  ok(Math.abs(mid - 0.02) <= 0.0025, '20px at 19% takes 2%, at 0.2% a step', String(mid));
+
+  const fine = await drop(0.09);
+  ok(Math.abs(fine - 0.01) <= 0.0015, '20px at 9% takes 1%, at 0.1% a step', String(fine));
+
+  /* holding the pointer at the edge keeps sliding instead of stopping */
+  await setStorage({ sites: { '127.0.0.1': 0 } });
+  await sleep(300);
+  const pctBox = JSON.parse(
+    await inIsolatedWorld(
+      cdp,
+      overlayPage.sessionId,
+      `(() => {
+         const pct = document.getElementById('absolute-volume-overlay').shadowRoot.querySelector('.pct');
+         const rect = pct.getBoundingClientRect();
+         return JSON.stringify({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+       })()`
+    )
+  );
+  const edgeX = (await evaluate(cdp, overlayPage.sessionId, 'innerWidth')) - 2;
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pctBox.x, y: pctBox.y, button: 'left', buttons: 1, clickCount: 1 }, overlayPage.sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: edgeX, y: pctBox.y, button: 'left', buttons: 1 }, overlayPage.sessionId);
+  const atEdge = pctNumber(await widget());
+  await sleep(400);
+  const stillHeld = pctNumber(await widget());
+  ok(stillHeld > atEdge + 0.1, 'holding at the edge keeps sliding', atEdge + ' -> ' + stillHeld);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: edgeX, y: pctBox.y, button: 'left', buttons: 0, clickCount: 1 }, overlayPage.sessionId);
+  await sleep(300);
+  const afterRelease = pctNumber(await widget());
+  await sleep(500);
+  ok(pctNumber(await widget()) === afterRelease, 'and stops when released', afterRelease + ' -> ' + (await widget()).pct);
+
+  const pillNow = pctNumber(await widget()) / 100;
+  near(await nativeVolumeOf(cdp, overlayPage.sessionId, 'a'), 0.5 * pillNow, 'the page follows the pill', 0.0003);
+
+  const synced = JSON.parse(
+    await evaluate(
+      cdp,
+      popup.sessionId,
+      `chrome.storage.local.get({ sites: {} }).then((all) => JSON.stringify(all))`,
+      true
+    )
+  );
+  const storedLevel = synced.sites['127.0.0.1'];
+  ok(Math.abs(storedLevel - pillNow) < 0.0005, 'the level is shared with the popup', JSON.stringify(synced.sites));
+
+  // The popup lists the tab you are on, so read its row from that tab.
+  const expectedLabel = String(Math.round(storedLevel * 10000) / 100) + '%';
+  await cdp.send('Target.activateTarget', { targetId: overlayPage.targetId });
+  await evaluate(cdp, popup.sessionId, 'location.reload()');
+  await sleep(900);
+  const popupRow = await waitFor(
+    async () => {
+      const text = await evaluate(
+        cdp,
+        popup.sessionId,
+        `(() => {
+           const row = [...document.querySelectorAll('.channel')].find((li) => li.dataset.domain === '127.0.0.1');
+           return row ? row.querySelector('.value').textContent : 'missing';
+         })()`
+      );
+      // the row is rebuilt by the once-a-second refresh, so it can be absent for a moment
+      return text === expectedLabel ? text : null;
+    },
+    'the popup row to catch up'
+  ).catch(() => 'missing');
+  ok(popupRow === expectedLabel, 'the popup row shows what the floating bar set', popupRow + ' vs ' + expectedLabel);
+
+  /* the switch in the popup turns the floating bar off and on */
+  await evaluate(cdp, popup.sessionId, `document.getElementById('overlay-toggle').click()`);
+  await waitFor(async () => {
+    const state = await widget();
+    return state.present && !state.shown;
+  }, 'the floating slider to hide when switched off').then(
+    () => ok(true, 'the switch turns the floating bar off'),
+    (error) => ok(false, 'the switch turns the floating bar off', error.message)
+  );
+  await evaluate(cdp, popup.sessionId, `document.getElementById('overlay-toggle').click()`);
+  await waitFor(async () => {
+    const state = await widget();
+    return state.present && state.shown;
+  }, 'the floating slider to come back when switched on').then(
+    () => ok(true, 'the switch turns it back on'),
+    (error) => ok(false, 'the switch turns it back on', error.message)
+  );
+
+
+  /* drag it somewhere else, and check the place is kept */
+  const cardBox = (sessionId) =>
+    inIsolatedWorld(
+      cdp,
+      sessionId,
+      `(() => {
+         const card = document.getElementById('absolute-volume-overlay').shadowRoot.querySelector('.card');
+         const box = card.getBoundingClientRect();
+         return JSON.stringify({ x: box.left, y: box.top, w: box.width, h: box.height });
+       })()`
+    ).then(JSON.parse);
+
+  /* it only ever moves when dragged */
+  const boxBefore = await cardBox(overlayPage.sessionId);
+  await evaluate(cdp, overlayPage.sessionId, 'document.getElementById("a").pause(); true');
+  await sleep(1200);
+  const boxPaused = await cardBox(overlayPage.sessionId);
+  ok(boxBefore.x === boxPaused.x && boxBefore.y === boxPaused.y, 'pausing does not move it', JSON.stringify({ boxBefore, boxPaused }));
+  await evaluate(cdp, overlayPage.sessionId, 'document.getElementById("a").play().catch(() => 0)');
+  await sleep(1200);
+  const boxPlaying = await cardBox(overlayPage.sessionId);
+  ok(boxBefore.x === boxPlaying.x && boxBefore.y === boxPlaying.y, 'playing does not move it either', JSON.stringify({ boxBefore, boxPlaying }));
+  const before = await cardBox(overlayPage.sessionId);
+  const dragX = before.x + 10;
+  const dragY = before.y + 10;
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: dragX, y: dragY, button: 'left', buttons: 1, clickCount: 1 }, overlayPage.sessionId);
+  for (let step = 1; step <= 6; step++) {
+    // right and up, away from the viewport edges the card is clamped to
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: dragX + step * 8, y: dragY - step * 4, button: 'left', buttons: 1 }, overlayPage.sessionId);
+    await sleep(40);
+  }
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: dragX + 48, y: dragY - 24, button: 'left', buttons: 0, clickCount: 1 }, overlayPage.sessionId);
+  await sleep(400);
+
+  const after = await cardBox(overlayPage.sessionId);
+  ok(Math.abs(after.x - (before.x + 48)) <= 2 && Math.abs(after.y - (before.y - 24)) <= 2, 'the card follows a drag', JSON.stringify({ before, after }));
+
+  const keptOffset = JSON.parse(
+    await evaluate(cdp, popup.sessionId, `chrome.storage.local.get({ overlayOffset: {} }).then((all) => JSON.stringify(all.overlayOffset))`, true)
+  );
+  const ownOffset = keptOffset && keptOffset['127.0.0.1'];
+  ok(ownOffset && Number.isFinite(ownOffset.dx) && Number.isFinite(ownOffset.dy), 'the place is stored for that site', JSON.stringify(keptOffset));
+
+  /* it stays on screen when nothing plays */
+  await evaluate(cdp, overlayPage.sessionId, 'document.getElementById("a").pause(); true');
+  await sleep(900);
+  const afterPause = await widget();
+  ok(afterPause.present && afterPause.shown, 'it stays when playback pauses', JSON.stringify(afterPause));
+
+  /* -- a web-component player: video in a shadow root, muted first ---------- */
+  // A pill in a frame only appears while that frame plays, so this checks
+  // shadow-root discovery as well: nothing in the light DOM is playing.
+  const framePage = await openTarget(cdp, pageUrl + 'shadowframe');
+  await waitFor(async () => (await evaluate(cdp, framePage.sessionId, 'document.readyState')) === 'complete', 'the shadow frame page');
+  const innerDoc = 'document.getElementById("f").contentDocument';
+  await waitFor(
+    async () => await evaluate(cdp, framePage.sessionId, `!!(${innerDoc} && ${innerDoc}.getElementById("host"))`),
+    'the shadow page inside the iframe'
+  );
+
+  const shadowVideo = `${innerDoc}.getElementById('host').shadowRoot.getElementById('sv')`;
+  await evaluate(cdp, framePage.sessionId, `${shadowVideo}.play().catch(() => 0)`);
+  // Headless media sometimes stalls mid-load; pressing play again gets it going.
+  let shadowPlaying = false;
+  const shadowStarted = Date.now();
+  while (Date.now() - shadowStarted < 20000) {
+    await sleep(500);
+    if (await evaluate(cdp, framePage.sessionId, `${shadowVideo}.currentTime > 0.2`)) {
+      shadowPlaying = true;
+      break;
+    }
+    await evaluate(cdp, framePage.sessionId, `${shadowVideo}.play().catch(() => 0)`);
+  }
+  ok(shadowPlaying, 'a video in a shadow root really plays');
+
+  const framePill = () =>
+    evaluate(
+      cdp,
+      framePage.sessionId,
+      `(() => {
+         const doc = ${innerDoc};
+         const host = doc && doc.getElementById('absolute-volume-overlay');
+         const card = host && host.shadowRoot && host.shadowRoot.querySelector('.card');
+         return JSON.stringify({
+           pill: card && card.classList.contains('shown') ? 'shown' : 'hidden',
+           playing: doc && doc.documentElement.getAttribute('data-av-playing'),
+         });
+       })()`
+    ).then(JSON.parse);
+
+  await sleep(1500);
+  const beforeUnmute = await framePill();
+  ok(beforeUnmute.pill === 'hidden', 'a muted video in a frame gets no pill', JSON.stringify(beforeUnmute));
+  ok(beforeUnmute.playing === '0', 'and the page patch reports nothing playing', JSON.stringify(beforeUnmute));
+
+  await evaluate(cdp, framePage.sessionId, `${shadowVideo}.muted = false`);
+  await waitFor(async () => (await framePill()).pill === 'shown', 'the pill after unmuting').then(
+    () => ok(true, 'unmuting brings the pill to a shadow-root player'),
+    (error) => ok(false, 'unmuting brings the pill to a shadow-root player', error.message)
+  );
+  ok((await framePill()).playing === '1', 'the page patch reports it as playing');
+
   /* -- a player that re-mutes on any volume change --------------------------- */
   const player = await openTarget(cdp, pageUrl + 'player');
   await waitFor(async () => (await evaluate(cdp, player.sessionId, 'document.readyState')) === 'complete', 'the player page');
@@ -777,6 +1085,45 @@ try {
     )
   );
   ok(pageMute.muted === true, "the page's own volume change still reaches it", JSON.stringify(pageMute));
+
+  /* -- nothing the extension does touches play/pause ------------------------- */
+  await evaluate(cdp, page.sessionId, 'document.getElementById("v").play().catch(() => 0)');
+  await sleep(500);
+
+  const playback = async () =>
+    JSON.parse(
+      await evaluate(
+        cdp,
+        page.sessionId,
+        'JSON.stringify({ paused: document.getElementById("v").paused, playIsNativeLooking: HTMLMediaElement.prototype.play.name })'
+      )
+    );
+
+  let now = await playback();
+  ok(now.paused === false, 'the page can start a video', JSON.stringify(now));
+  ok(now.playIsNativeLooking === 'play', 'the patched play still calls itself play', now.playIsNativeLooking);
+
+  await setStorage({ master: 0.4, sites: { '127.0.0.1': 0.3 } });
+  await sleep(500);
+  now = await playback();
+  ok(now.paused === false, 'a level change does not pause a playing video', JSON.stringify(now));
+
+  await setStorage({ master: 0.4, sites: { '127.0.0.1': 0 } });
+  await sleep(500);
+  now = await playback();
+  ok(now.paused === false, 'not even a level of 0 pauses it', JSON.stringify(now));
+
+  await evaluate(cdp, page.sessionId, 'document.getElementById("v").pause(); true');
+  await sleep(200);
+  await setStorage({ master: 0.5, sites: { '127.0.0.1': 0.5 } });
+  await sleep(500);
+  now = await playback();
+  ok(now.paused === true, 'and a level change does not start a paused video', JSON.stringify(now));
+
+  await evaluate(cdp, page.sessionId, 'document.getElementById("v").play().catch(() => 0)');
+  await sleep(400);
+  now = await playback();
+  ok(now.paused === false, 'the page can start it again afterwards', JSON.stringify(now));
 
   /* -- no exceptions from the extension -- */
   const noise = launched.log.join('');

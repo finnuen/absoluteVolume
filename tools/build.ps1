@@ -37,6 +37,14 @@ function Get-BumpedVersion([string]$current) {
 $raw = Get-Content $manifestPath -Raw
 $manifest = $raw | ConvertFrom-Json
 
+# ---- package only what passes its checks ------------------------------------
+
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    throw 'node is not on PATH; the checks in tools\test.mjs need it.'
+}
+& node (Join-Path $root 'tools\test.mjs')
+if ($LASTEXITCODE -ne 0) { throw 'tools\test.mjs failed; nothing was packaged and the version was not touched.' }
+
 if ($Version) {
     if ($Version -notmatch '^\d+\.\d+(\.\d+)?$') { throw "Version '$Version' is not 1.2 or 1.2.3." }
     $newVersion = $Version
@@ -81,10 +89,23 @@ $files += @(Get-ChildItem (Join-Path $root 'src') -Recurse -File -Force)
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+# Nothing on disk is ever deleted outright: a stale partial build and the zip
+# being replaced both go to the Recycle Bin, where they can be brought back.
+Add-Type -AssemblyName Microsoft.VisualBasic
+
+function Send-ToRecycleBin([string]$path) {
+    if (-not (Test-Path $path)) { return }
+    if ((Get-Item $path).PSIsContainer) {
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($path, 'OnlyErrorDialogs', 'SendToRecycleBin')
+    } else {
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($path, 'OnlyErrorDialogs', 'SendToRecycleBin')
+    }
+}
+
 # Build beside the target and move into place, so a failed build never leaves a
 # half-written zip where the previous one used to be.
 $staging = Join-Path $dist ("{0}_v{1}.partial.zip" -f $name, $newVersion)
-if (Test-Path $staging) { [System.IO.File]::Delete($staging) }
+Send-ToRecycleBin $staging
 
 $zip = [System.IO.Compression.ZipFile]::Open($staging, 'Create')
 try {
@@ -102,7 +123,8 @@ try {
     $zip.Dispose()
 }
 
-Move-Item -Force $staging $target
+Send-ToRecycleBin $target
+Move-Item $staging $target
 
 # ---- report -----------------------------------------------------------------
 
