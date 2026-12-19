@@ -53,8 +53,9 @@ own: 1% above 20%, 0.2% between 20 and 10, 0.1% between 10 and 5, 0.05% between 
 and 2, 0.02% between 2 and 1 and 0.01% below that. Holding the pointer at the
 edge of the window keeps the level moving instead of stopping there. It is
 always on screen, sits exactly where you put it - it never moves on its own -
-and is remembered where you left it, across reloads too. The
-`Floating control bar` switch in the popup turns it off.
+and is remembered where you left it, across reloads too. It fades away after a
+couple of seconds without pointer or keyboard activity, and is back the moment
+you move the mouse. The `Floating control bar` switch in the popup turns it off.
 
 Changes apply immediately to tabs that are already open, and are stored in
 `chrome.storage.local`, so they survive closing the browser, restarting the

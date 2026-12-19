@@ -1001,6 +1001,24 @@ try {
   const ownOffset = keptOffset && keptOffset['127.0.0.1'];
   ok(ownOffset && Number.isFinite(ownOffset.dx) && Number.isFinite(ownOffset.dy), 'the place is stored for that site', JSON.stringify(keptOffset));
 
+  /* the pill fades when the pointer rests, and comes back when it moves */
+  const pillIdle = () =>
+    inIsolatedWorld(
+      cdp,
+      overlayPage.sessionId,
+      `(() => {
+         const card = document.getElementById('absolute-volume-overlay').shadowRoot.querySelector('.card');
+         return card.classList.contains('idle') ? 'idle' : 'awake';
+       })()`
+    );
+
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 300, button: 'none', buttons: 0 }, overlayPage.sessionId);
+  await sleep(3200);
+  ok((await pillIdle()) === 'idle', 'it fades out after the pointer rests');
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 701, y: 300, button: 'none', buttons: 0 }, overlayPage.sessionId);
+  await sleep(200);
+  ok((await pillIdle()) === 'awake', 'and comes back as soon as the pointer moves');
+
   /* it stays on screen when nothing plays */
   await evaluate(cdp, overlayPage.sessionId, 'document.getElementById("a").pause(); true');
   await sleep(900);

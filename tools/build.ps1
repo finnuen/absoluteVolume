@@ -126,6 +126,25 @@ try {
 Send-ToRecycleBin $target
 Move-Item $staging $target
 
+# ---- the unpacked copy ------------------------------------------------------
+# dist\absoluteVolume is the folder to load in the browser ("Load unpacked"),
+# refreshed on every build so an update is just Reload on chrome://extensions.
+# The old copy goes to the Recycle Bin; if the browser is holding it open that
+# fails, and overwriting file by file is still better than no build at all.
+
+$unpacked = Join-Path $dist $name
+try {
+    Send-ToRecycleBin $unpacked
+} catch {
+    Write-Host "note: could not recycle $unpacked (is the browser using it?) - overwriting in place"
+}
+foreach ($file in $files) {
+    $relative = $file.FullName.Substring($root.Length).TrimStart('\', '/')
+    $destination = Join-Path $unpacked $relative
+    New-Item -ItemType Directory -Force -Path (Split-Path $destination -Parent) | Out-Null
+    Copy-Item $file.FullName $destination -Force
+}
+
 # ---- report -----------------------------------------------------------------
 
 $check = [System.IO.Compression.ZipFile]::OpenRead($target)
@@ -142,5 +161,6 @@ Write-Host ""
 Write-Host "manifest  $newVersion"
 Write-Host "entries   $count"
 Write-Host "zip       $target"
+Write-Host "unpacked  $unpacked"
 Write-Host "size      $size bytes"
 Write-Host "sha256    $((Get-FileHash $target -Algorithm SHA256).Hash.ToLower())"

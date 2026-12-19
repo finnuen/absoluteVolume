@@ -96,6 +96,11 @@ range always holds a level at or below that range.
   only by a drag; playback, scrolling and fullscreen leave it where it is.
   Anchoring it to the playing element was tried and dropped - it makes the pill
   jump whenever a video starts, ends or changes.
+- **The idle fade never hides the pill out from under the user.** `wake()` on
+  pointer, key or wheel activity, and `hideIfIdle()` refuses to fade while a
+  drag is in progress, while the pointer is over the card, or while the
+  percentage has focus. It hides with `.idle`, which also turns off
+  `pointer-events`, so an invisible pill can never swallow a click.
 - **The overlay learns what is playing from `volume.js`, not by searching.**
   The page-world patch already watches every player, shadow roots included, and
   publishes `data-av-playing` on `<html>`; the pill reads that attribute. Do not

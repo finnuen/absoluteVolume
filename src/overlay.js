@@ -156,6 +156,7 @@
         white-space: nowrap;
       }
       .card.shown { opacity: 1; pointer-events: auto; }
+      .card.shown.idle { opacity: 0; pointer-events: none; }
       .move {
         display: grid;
         place-items: center;
@@ -344,11 +345,53 @@
     if (nextVisible !== visible) {
       visible = nextVisible;
       card.classList.toggle('shown', visible);
-      if (visible) place();
+      if (visible) {
+        place();
+        wake();
+      }
     }
 
     if (!host.isConnected) mount();
   }
+
+  /* ---- fading away when the pointer rests -------------------------------- */
+
+  /** The pill fades out after this long without the pointer, a key or a scroll. */
+  const IDLE_MS = 2500;
+  let idleTimer = 0;
+  let pointer = { x: -1, y: -1 };
+
+  function overCard() {
+    if (pointer.x < 0) return false;
+    const box = card.getBoundingClientRect();
+    return pointer.x >= box.left && pointer.x <= box.right && pointer.y >= box.top && pointer.y <= box.bottom;
+  }
+
+  function hideIfIdle() {
+    idleTimer = 0;
+    // Never under the pointer, mid-drag, or while the percentage has focus: an
+    // element that vanishes from under you is worse than one that stays.
+    if (!visible || drag || levelDrag || overCard() || shadow.activeElement === pct) return;
+    card.classList.add('idle');
+  }
+
+  function wake() {
+    card.classList.remove('idle');
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(hideIfIdle, IDLE_MS);
+  }
+
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      pointer = { x: event.clientX, y: event.clientY };
+      wake();
+    },
+    { capture: true, passive: true }
+  );
+  window.addEventListener('pointerdown', wake, true);
+  window.addEventListener('keydown', wake, true);
+  window.addEventListener('wheel', wake, { capture: true, passive: true });
 
   if (document.documentElement) {
     new MutationObserver(scan).observe(document.documentElement, {
